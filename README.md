@@ -34,7 +34,7 @@ Prebuilt binaries are on the [GitHub releases page](https://github.com/cjohnhans
 
 ### Building from source
 
-tundish is written in Rust. It needs Rust 1.88 or newer and a C compiler
+tundish is written in Rust. It needs Rust 1.89 or newer and a C compiler
 for the bundled SQLite library. The repository pins a toolchain in
 `rust-toolchain.toml`.
 

@@ -2,8 +2,8 @@
 name = "tundish"
 version = "0.1.2"
 edition = "2024"
-# 1.88: the code uses let-chains.
-rust-version = "1.88"
+# 1.89: rusqlite 0.41 requires it (the code also uses let-chains, 1.88).
+rust-version = "1.89"
 description = "A local inbox that agents subscribe to"
 license = "MIT"
 repository = "https://github.com/cjohnhanson/tundish"
@@ -32,14 +32,14 @@ jaq-json = "2.0"
 jaq-std = "3.0"
 mdstore = { version = "0.5", package = "mdstore-core" }
 pyo3 = { version = "0.30", optional = true }
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 thiserror = "2"
 yaml_serde = "0.10"
 
 [dev-dependencies]
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 snapbox = "1.2"
 tempfile = "3.27.0"
 trycmd = "1.2"
