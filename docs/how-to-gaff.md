@@ -1,38 +1,41 @@
 <!-- metadata
-title: "How to deliver tundish items through a gaff handler"
-description: "Inject due batches into an agent session with a gaff handler"
+title: "How to deliver items into an agent session with gaff"
+description: "Configure a gaff handler and check delivery at an agent hook"
 type: guide
 -->
 
-# How to deliver tundish items through a gaff handler
+# How to deliver items into an agent session with gaff
 
-Install [gaff](https://github.com/cjohnhanson/gaff) and configure its hooks
-for your agent host. Install tundish on the same machine. Run the
-publisher, handler, and agent as the same user. They read
-`~/.config/tundish/config.yml` and use its database.
+Use gaff, a hook runner, to deliver queued items after an agent's tool batch.
+You need [tundish](getting-started.md#installation), [gaff](https://github.com/cjohnhanson/gaff#installation), and Claude Code on the same machine.
 
-## Set a subscription interval
+## Prepare the agent host
 
-Choose a stable subscriber name for the agent role, then set a
-five-minute interval for the `inbox` subscription. If `inbox` already
-reads `slack` and `reviewer` is already bound:
+Run the publisher, handler, and agent as the same user with the same [database configuration](cli-reference.md#configuration).
+Use an absolute database path if configured.
+
+In the directory where the agent will start, register the hooks:
 
 ```console
-$ tundish subscribe inbox --as reviewer --queue slack --consume on-ack --every 5m
-replaced the rules of inbox
-rules: {"queue":"slack","select":"since_last_read","consume":"on_ack","share":"all","every":300,"lease":600,"max_attempts":3,"start":"all"}
+$ gaff init --host claude-code
+gaff hooks registered in .claude/settings.local.json
 
 ```
 
-With `--queue`, this command replaces all rules for `inbox`. If you have
-a filter, template, or other rules to keep, include their flags too.
-To bind another subscriber without changing the rules, omit `--queue`.
-For a new binding:
+## Create the subscription
+
+A subscription sets delivery rules for a queue, a named group of items.
+The subscriber `reviewer` identifies the receiving agent.
+`on-ack` requires an ack to record responsibility.
+
+For a separate task, use unused subscription and subscriber names throughout, including in `handlers.yml`.
+With `--queue`, existing rules reset; see [Subscription rules](cli-reference.md#subscription-rules).
 
 ```console
-$ tundish subscribe inbox --as maintainer
-bound maintainer to inbox
-rules: {"queue":"slack","select":"since_last_read","consume":"on_ack","share":"all","every":300,"lease":600,"max_attempts":3,"start":"all"}
+$ tundish subscribe inbox --as reviewer --queue slack --consume on-ack
+created inbox
+bound reviewer to inbox
+rules: {"queue":"slack","select":"since_last_read","consume":"on_ack","share":"all","lease":600,"max_attempts":3,"start":"all"}
 
 ```
 
@@ -44,8 +47,9 @@ Find the executable:
 command -v tundish
 ```
 
-In `~/.config/gaff/handlers.yml`, add this entry under `handlers`. Replace
-the command path with the absolute path printed above.
+Create `~/.config/gaff/handlers.yml` and its parent directory if absent; otherwise add the entry to its `handlers` list.
+Replace the command path with the absolute path printed above.
+`--due` pulls every subscription of `reviewer` whose delivery interval has passed.
 
 ```yaml
 handlers:
@@ -57,24 +61,9 @@ handlers:
     max_bytes: 1024
 ```
 
-To restrict the handler to a repository, add a `when` field to the entry:
-
-```yaml
-    when: {cwd_prefix: /path/to/repo}
-```
-
-To set the database path, use `database:` in
-`~/.config/tundish/config.yml`. Use an absolute path so the handler can
-run from any working directory. Without that setting, the database is
-`~/.local/state/tundish/tundish.db`.
-
-The handler's `every` counts tool calls. For the subscription's delivery
-interval and output rules, see [Due pulls](cli-reference.md#due-pulls).
-An idle session waits for its next hook event.
-
 ## Allow the handler in the working directory
 
-From a human terminal in the exact directory where the agent will start:
+From a human terminal in that directory, grant trust and check the handler:
 
 ```console
 $ gaff trust
@@ -84,18 +73,24 @@ consent is per directory. Another directory needs its own `gaff trust`.
 $ gaff check --handlers
 ok   tundish -> /absolute/path/to/tundish pull --due --as reviewer
 
+$ gaff doctor
+config:  absent (.gaff/gaff.yml)
+...
+hooks:   registered (local (7)), all 7 events
+guards:  NONE ACTIVE — the config did not load
+         Every refusal is off until the config parses.
+handlers: 1 declared; this directory is trusted
+  ok  tundish -> /absolute/path/to/tundish pull --due --as reviewer
+
 ```
 
-Then run `gaff doctor` there to confirm that the agent host's hooks are
-registered.
-
-gaff records trust for that directory. A subdirectory needs its own trust
-record. The `cwd_prefix` condition does not grant trust.
+Confirm registered hooks and a trusted directory. Each subdirectory needs trust.
+Handlers need no `.gaff/gaff.yml`; the absent-config and inactive-guards lines do not prevent handler delivery.
 
 ## Check delivery
 
-Publish an item from another terminal. The output below comes from a
-database that held no items; in yours, the id and counts can differ:
+Start the agent there. Publish from another terminal with the same user and database configuration.
+The key `slack:C123` labels the channel.
 
 ```console
 $ tundish publish slack --key slack:C123 '{"text":"Review PR 42"}'
@@ -103,35 +98,51 @@ $ tundish publish slack --key slack:C123 '{"text":"Review PR 42"}'
 
 ```
 
-Ask the agent to run a command, such as `pwd`. At the next tool batch,
-gaff runs the handler. If no batch arrives, check the subscription's
-position and next delivery time:
+Ask the agent to run `pwd`. A due subscription adds this context:
+
+```text
+[gaff:handler:tundish]
+tundish: subscription=inbox subscriber=reviewer delivered=1 more=0 unacked=0 parked=0 errors=0 dropped=0 lease=0
+[slack#1] slack:C123 {"text":"Review PR 42"}
+```
+
+Give the agent the [tundish skill](https://github.com/cjohnhanson/tundish/blob/main/skills/tundish/SKILL.md) for reading batches and acking items.
+Before starting work, the agent acks the id from `[queue#id]`; existing items can change this id:
+
+```console
+$ tundish ack 1 --as reviewer --subscription inbox
+acked 1
+
+```
+
+## Find missing delivery
+
+If nothing arrives, check status:
 
 ```console
 $ tundish status
-inbox	maintainer	queue=slack	cursor=0	unread=1	next_at=0	dropped=0	errors=0	parked=0	last_error=
 inbox	reviewer	queue=slack	cursor=0	unread=1	next_at=0	dropped=0	errors=0	parked=0	last_error=
 
 ```
 
-For a manual pull that ignores the interval:
+The position records progress through the queue; status prints it as `cursor`.
+`unread=0` means no new items wait. A future `next_at` holds delivery until that Unix time.
+
+A manual pull consumes pending delivery; the hook cannot deliver those items again under these rules.
+Run the handler's command, `/absolute/path/to/tundish pull --due --as reviewer`, using its configured executable path.
+Publish another item before checking the hook again.
+
+## Set delivery limits
+
+After checking delivery, set a five-minute interval.
+This command replaces all rules. Include flags for every filter, template, share rule, or limit you need to keep:
 
 ```console
-$ tundish pull inbox --as reviewer
-tundish: subscription=inbox subscriber=reviewer delivered=1 more=0 unacked=0 parked=0 errors=0 dropped=0 lease=0
-[slack#1] slack:C123 {"text":"Review PR 42"}
+$ tundish subscribe inbox --as reviewer --queue slack --consume on-ack --every 5m
+replaced the rules of inbox
+rules: {"queue":"slack","select":"since_last_read","consume":"on_ack","share":"all","every":300,"lease":600,"max_attempts":3,"start":"all"}
 
 ```
 
-A manual pull marks its output delivered. The handler will not print
-that item again under this subscription's `share all` rules.
-
-## Keep the batch within the handler's budget
-
-The example uses tundish's default 1024-byte pull budget and the same
-`max_bytes` in gaff. If you change one, change the other. See
-[Due pulls](cli-reference.md#due-pulls) for budget allocation and truncation.
-
-gaff passes `GAFF_TIMEOUT_MS` to the command. If the deadline passes
-before the commit, tundish rolls back and exits 1. gaff discards that
-output. The next successful pull can deliver the items.
+Keep gaff's `max_bytes` equal to tundish's output limit, 1024 bytes by default.
+An idle session waits for a hook event. See [Due pulls](cli-reference.md#due-pulls).

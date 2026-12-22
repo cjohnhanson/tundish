@@ -1,0 +1,5 @@
+format: 1
+queues:
+  logs:
+    max_items: 10000
+    max_age: 7d
