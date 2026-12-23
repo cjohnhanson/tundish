@@ -75,5 +75,5 @@ default applies.
 
 For a receiver that waits on an external service, keep that receiver
 running as its own process. The hook only needs to run `tundish pull`.
-`tundish docs how-to-publish` has a Slack Socket Mode example using
+`tundish docs how-to-slack` has a Slack Socket Mode example using
 `slack_bolt`.

@@ -1,80 +1,89 @@
 <!-- metadata
 title: "Getting started with tundish"
-description: "Publish an item, pull and ack it, then receive another through a gaff handler"
+description: "Install tundish, publish one item, pull it, and record its ack"
 type: tutorial
 -->
 
 # Getting started with tundish
 
-Install tundish with one of the commands in the
-[README](https://github.com/cjohnhanson/tundish#installation). The examples use the default database
-and the subscriber name `reviewer`.
+Publish a review request, receive it, and record responsibility for it.
+You need macOS or Linux and a shell.
+
+## Installation
+
+If tundish is absent, install it with [uv](https://docs.astral.sh/uv/getting-started/installation/):
+
+```sh
+uv tool install tundish
+```
+
+Check the installed version:
+
+```console
+$ tundish --version
+tundish 0.1.2
+
+```
 
 ## Publish an item
 
+An item holds JSON; its key is an optional label.
+A queue groups items; a subscription sets its delivery rules.
+
+Timestamps reflect publication time.
+
 ```console
-$ tundish publish slack --key slack:C123 '{"text":"Review PR 42"}'
+$ tundish publish tutorial-reviews --key review:42 '{"text":"Review PR 42"}'
 1
 
 ```
 
-tundish prints an integer id. In a new database it prints `1`. If your id
-differs, use it in the commands below. A queue needs no setup.
-
 ## Subscribe
 
+A subscriber is a stable name for the reader, here `reviewer`.
+An ack records responsibility for an item.
+
 ```console
-$ tundish subscribe inbox --as reviewer --queue slack --consume on-ack
-created inbox
-bound reviewer to inbox
-rules: {"queue":"slack","select":"since_last_read","consume":"on_ack","share":"all","lease":600,"max_attempts":3,"start":"all"}
+$ tundish subscribe tutorial-inbox --as reviewer --queue tutorial-reviews --consume on-ack
+created tutorial-inbox
+bound reviewer to tutorial-inbox
+rules: {"queue":"tutorial-reviews","select":"since_last_read","consume":"on_ack","share":"all","lease":600,"max_attempts":3,"start":"all"}
 
 ```
 
-The subscription is `inbox`. It reads the queue `slack` for the subscriber
-`reviewer`. A new subscriber starts with all items still kept, including
-the item just published. `--consume on-ack` keeps an item open until a
-subscriber acks it.
+## Pull the item
 
-## Pull the batch
+A pull prints items and records delivery:
 
 ```console
-$ tundish pull inbox --as reviewer
-tundish: subscription=inbox subscriber=reviewer delivered=1 more=0 unacked=0 parked=0 errors=0 dropped=0 lease=0
-[slack#1] slack:C123 {"text":"Review PR 42"}
+$ tundish pull tutorial-inbox --as reviewer
+tundish: subscription=tutorial-inbox subscriber=reviewer delivered=1 more=0 unacked=0 parked=0 errors=0 dropped=0 lease=0
+[tutorial-reviews#1] review:42 {"text":"Review PR 42"}
 
 ```
 
-The status line names the subscription and subscriber and reports one
-delivered item. The item line starts with `[slack#1]`: queue `slack`, id
-`1`. The key and payload follow. Use that id and the names from the status
-line in the ack command below.
+`[tutorial-reviews#1]` identifies queue `tutorial-reviews`, item `1`.
 
-## Ack the item
+## Ack and check the item
 
-When you take responsibility for the item, ack it:
+Ack the delivered id; existing database items can change it from `1`:
 
 ```console
-$ tundish ack 1 --as reviewer --subscription inbox
+$ tundish ack 1 --as reviewer --subscription tutorial-inbox
 acked 1
 
-```
-
-Read the full item and its ack:
-
-```console
 $ tundish show 1
 {
   "id": 1,
-  "queue": "slack",
-  "key": "slack:C123",
+  "queue": "tutorial-reviews",
+  "key": "review:42",
   "payload": {
     "text": "Review PR 42"
   },
   "created_at": 1767225600,
   "acks": [
     {
-      "subscription": "inbox",
+      "subscription": "tutorial-inbox",
       "owner": "reviewer",
       "at": 1767225600
     }
@@ -83,40 +92,10 @@ $ tundish show 1
 
 ```
 
-Pull again. With no other items, this prints nothing:
+The `acks` entry names `reviewer` as the owner. Pull again; nothing prints:
 
 ```console
-$ tundish pull inbox --as reviewer
+$ tundish pull tutorial-inbox --as reviewer
 ```
 
-## Receive an item in an agent session
-
-Install [gaff](https://github.com/cjohnhanson/gaff) and set up its hooks
-for your agent host. gaff runs a handler at hook events and injects its
-output into the session.
-
-Follow [Add the handler](how-to-gaff.md#add-the-handler) to configure the
-`tundish` command for `reviewer`. Then follow
-[Allow the handler in the working directory](how-to-gaff.md#allow-the-handler-in-the-working-directory)
-to grant trust and check the setup. Keep the `inbox` subscription from
-this tutorial; it has no delivery interval.
-
-Start the agent in that directory. In another terminal, publish an item:
-
-```console
-$ tundish publish slack --key slack:C123 '{"text":"PR 43 is ready for review"}'
-2
-
-```
-
-Ask the agent to run `pwd`. After the tool batch, gaff runs the handler
-and injects tundish's output. In the new database used above, the batch is:
-
-```text
-tundish: subscription=inbox subscriber=reviewer delivered=1 more=0 unacked=0 parked=0 errors=0 dropped=0 lease=0
-[slack#2] slack:C123 {"text":"PR 43 is ready for review"}
-```
-
-The item has arrived in the agent's session. The
-[tundish skill](https://github.com/cjohnhanson/tundish/blob/main/skills/tundish/SKILL.md) describes how an agent reads
-the batch and acks an item.
+To receive items during agent work, [deliver items into an agent session](how-to-gaff.md).
