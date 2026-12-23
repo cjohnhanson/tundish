@@ -1,14 +1,13 @@
 <!-- metadata
-title: "CLI reference"
-description: "Commands, subscription rules, configuration, output, and exit codes"
+title: "tundish reference"
+description: "Commands, subscription rules, configuration, output, and Python publishing"
 type: reference
 -->
 
-# CLI reference
+# tundish reference
 
-Each command section is the output of `tundish <command> --help`. The
-sections after them describe the item, the subscription rules, the pull
-output, and the configuration file.
+A queue groups JSON items. A subscription sets delivery rules; a subscriber names a reader.
+Pulls print items and record delivery. Acks record responsibility; leases temporarily claim items.
 
 <!-- Begin generated CLI help: cargo test --test docs -->
 
@@ -388,128 +387,139 @@ Options:
 | `id` | Integer | Item id, unique across all queues in the database. |
 | `queue` | String | Queue name. |
 | `key` | String or null | Optional label set by the publisher, such as `slack:C123`. |
-| `payload` | JSON | Published value. Object key order is kept. |
+| `payload` | JSON | Published value. Object key order stays unchanged. |
 | `created_at` | Integer | Creation time in Unix seconds. |
 
-Filters and templates receive this object. `show` and `list` also include
-an `acks` array when at least one subscription has acked the item. Each
-entry has `subscription`, `owner`, and `at` in Unix seconds.
+Filters and templates receive this object.
+`show` and `list` also include an `acks` array when any subscription has acked the item.
+Each entry contains `subscription`, `owner`, and `at`, the ack time in Unix seconds.
 
 ## Subscription rules
 
-Subscription and subscriber names must contain 1 to 64 characters from
-`A-Z a-z 0-9 . _ : -`. An invalid name exits 2.
+Subscription and subscriber names contain 1 to 64 characters from `A-Z a-z 0-9 . _ : -`.
+An invalid name exits 2.
 
-A subscriber is a stable name, such as `reviewer`. Repeating the binding
-keeps its position. Replacing rules on the same queue keeps existing
-positions and claims. A filter change does not revisit items behind the
-position, even if they now match. This applies to both share modes.
-Changing from `share one` to `share all` clears leases and carries the
-position to the subscribers. Changing to `share one` starts from the
-lowest subscriber position.
+With `--queue`, `subscribe` creates or replaces all rules. Omitted flags take their defaults.
+Without `--queue`, it binds the subscriber to the stored rules.
 
-jaq evaluates jq expressions over JSON. Filters and templates see the
-item object, including `.payload`. In a filter, `false` and `null` are
-false; all other values are truthy.
+Replacing rules without changing queue or share keeps positions and claims.
+A filter change does not revisit earlier items.
+Changing from `share one` to `share all` clears leases and carries the shared position to already-bound subscribers.
+Their pulls skip previously leased, unacked items. A subscriber bound afterward with `start all` receives those items.
+Changing to `share one` starts from the lowest subscriber position.
+Moving to another queue resets positions, acks, and leases.
 
-Durations are positive integers with an optional unit: `90`, `30s`,
-`10m`, `2h`, or `1d`. A bare integer means seconds.
+`start all`, the default, includes retained items; `start new` starts after them.
+Under `share all`, `start` applies to each new subscriber.
+Under `share one`, it sets the position at creation or move; later subscribers join that position.
 
-`since-last-read` selects oldest first. `latest` selects the newest N
-unseen matching items and prints them oldest first. It moves the position
-to the newest scanned item and skips older unseen items. Each pull scans
-at most 1000 items per subscription. For `latest`, this is the newest
-1000 unseen items. If the byte budget stops a `latest` batch, the pull
-keeps the newest selected items that fit and skips older ones. It still
-prints them oldest first and moves the position to the newest scanned
-item. The status line reports `more=0` because the skipped items do not
-return. See [Due pulls](#due-pulls) for a subscription with no room to
-deliver an item.
+Durations are positive integers with an optional unit: `90`, `30s`, `10m`, `2h`, or `1d`.
+A bare integer means seconds.
 
-Filter and template expressions compile when the subscription is created
-or replaced. At pull time, a filter error skips the item and raises
-`errors=` in the status line. `tundish status` keeps the most recent
-filter error text in `last_error`.
+### Selection
 
-A template joins multiple outputs with newlines. Strings print as text;
-other values print as JSON. For `on-ack`, each item's output starts with
-`[queue#id] ` before the template output. For `on-read`, the template
-output prints as-is. If a template fails, the default item form prints
-with ` (template error: <error>)` appended. Template errors do not raise
-`errors=`. An empty result uses the default form.
+`since-last-read` selects unseen items oldest first.
+`latest` requires a limit and refuses `share one`.
+It prints the newest N unseen matching items oldest first, then advances past the newest scanned item.
+
+Each pull scans at most 1000 new items per subscription.
+For `latest`, these are the newest 1000 unseen items.
+If the byte budget stops a `latest` batch, the pull keeps the newest selected items that fit.
+Skipped items do not return; the pull reports `more=0`.
+[Due pulls](#due-pulls) describes batches with no room to deliver an item.
+
+### Filters and templates
+
+jaq evaluates jq expressions over JSON. Both expressions receive the item object, including `.payload`.
+A filter matches when any output is truthy. Only `false` and `null` are false.
+Expressions cannot read the environment or standard input, or call `halt` or `halt_error`.
+
+Expressions compile at subscription creation or replacement. Compilation failure exits 1 without storing rules.
+A filter error skips the item; the pull reports it in `errors` and resets the count.
+Status keeps the latest error text in `last_error`.
+
+A template joins multiple outputs with newlines. Strings print as text; other values print as JSON.
+For `on-ack`, each item's text starts with `[queue#id] ` before the template output.
+For `on-read`, template output prints as-is.
+An empty result uses the default form.
+A failed template uses the default form with ` (template error: <error>)` appended.
+Template errors do not increment `errors`.
+
+See [Filter items and format their text](how-to-filter-and-format.md) for examples and diagnosis.
 
 ## Delivery rules
 
 | Share | Consume | Result after a successful pull |
 | --- | --- | --- |
 | `all` | `on-read` | Each subscriber sees each selected item once. |
-| `all` | `on-ack` | Each subscriber sees each selected item once. The first ack in the subscription wins. `unacked=` counts earlier unacked items when the pull delivers items. |
-| `one` | `on-read` | Each selected item goes to exactly one subscriber. The pull records its ack. |
-| `one` | `on-ack` | The pull leases each selected item to one subscriber. An expired lease makes it available again. |
+| `all` | `on-ack` | Each subscriber sees each selected item once. The first ack in the subscription wins. |
+| `one` | `on-read` | Each selected item goes to one subscriber. The pull records its ack. |
+| `one` | `on-ack` | The pull leases each selected item to one subscriber. An expired lease permits retry. |
 
-With `share one`, the subscription has one forward position for all its
-subscribers. A pull reads new items after it. The position moves past
-each item evaluated, whether delivered, filtered out, or skipped after a
-filter error. A held lease does not block new work for other subscribers.
+With `share one`, the subscription has one forward position for all subscribers.
+It advances past evaluated new items, including items filtered out or skipped after a filter error.
+A live lease does not block new work for other subscribers.
 
-With `share one` and `on-ack`, a live lease hides the item from every
-subscriber, including its holder. If it expires before an ack, the next
-pull retries the item ahead of new items, within `--limit`. A retry does
-not run the filter again. The item matched when first leased.
+With `share one` and `on-ack`, a live lease hides the item from every subscriber, including its holder.
+After expiry, a pull retries it before new items, within the item limit.
+A retry does not evaluate the filter again.
 
-When the last allowed lease under `--max-attempts` expires without an
-ack, the item is parked. A pull reports it once as `parked=` in the
-[status line](#byte-budget-and-status-line). Parked items are never
-retried. Raising `--max-attempts` does not bring them back. They remain
-available through `show` and `list` until retention removes them.
+An open lease belongs to an item neither acked nor recorded as parked, expired or not.
+After the last allowed lease expires without an ack, `status` counts the item as parked.
+A later pull records it as parked and reports it once in `parked=`.
+Raising `--max-attempts` permits retry before that pull; afterward, it does not.
+Parked items remain until retention removes them. An ack lowers their count; republishing the payload creates a new id.
 
-Acks and leases belong to a subscription. Subscriptions on the same queue
-do not share a claim.
+`list --unacked --subscription <name>` lists retained queue items the subscription has not acked, up to `--limit`.
+It includes items before `start new`, items skipped by `latest`, filters or filter errors, and unacked items delivered under either share mode.
 
-Under `share all`, a subscriber that unsubscribes and subscribes again
-starts a new position under the subscription's `start` rule. Under
-`share one`, the subscription keeps its position.
+Acks and leases belong to one subscription. Separate subscriptions on the same queue do not share claims.
+An ack succeeds after lease expiry unless another subscriber holds a live lease or already acked the item.
+A subscriber can list unacked items and ack them without pulling.
+Under `share one`, this claims the item from every other subscriber, even after another subscriber's lease expires.
+Another subscriber's live lease makes the ack exit 3. No later pull delivers an acked item under `share one`.
+An early ack ends automatic retry before work starts.
+
+`unsubscribe` removes the binding and its read position; it retains the subscription and its acks.
+Rebinding under `share all` starts a position according to `start`.
+Under `share one`, the subscription keeps its position.
+No command deletes a subscription or an individual item.
+
+See [Share queued work among agents](how-to-share-work.md) for ack timing and parked-item recovery.
 
 ## Due pulls
 
-`pull --due --as <s>` visits the subscriber's due subscriptions in order
-of `next_at`, then name. A subscription is due when `next_at` is no later
-than the current time. After a delivery, `next_at` is the last delivery
-time plus `--every`, using zero seconds when no interval is set. A named
-pull ignores `--every`, and also updates this time when it delivers an
-item. An empty pull or a pull that prints only a status line does not
-move `next_at`.
+`pull --due --as <subscriber>` visits due subscriptions in order of `next_at`, then name.
+A subscription is due when `next_at` is no later than the current time.
+After delivery, `next_at` becomes the delivery time plus `--every`, or zero additional seconds without an interval.
+A named pull ignores the interval but also updates `next_at` when it delivers items.
+An empty pull or a status-only pull does not move `next_at`.
 
-A due pull uses one transaction and one byte budget across all
-subscriptions. It commits all delivery changes or none. Each subscription
-uses the budget left by those before it. A subscription with nothing to
-report prints nothing and uses no budget.
+A due pull shares one transaction and byte budget across subscriptions; all delivery changes commit together.
+Each subscription uses the remaining budget. Empty output uses none.
 
-If a subscription has no room for its status line plus the start of one
-item, it prints nothing and stays due. It comes first on the next due
-pull. If its status line fits but its first item does not, and other
-output came before it, it prints `delivered=0 more=1` and keeps its
-position. This also applies to `latest`.
+If the remaining budget cannot reserve a status line plus an item slice, the subscription prints nothing and stays due.
+If it reserves that space but cannot fit the first item after earlier output, it reports `delivered=0 more=1`.
+Its position stays unchanged. This also applies to `latest`.
 
-The first item of the whole output is always delivered. If needed, it
-is cut to fit and ends with `… tundish show <id>`. The cut item counts
-as delivered. Output never exceeds the budget, including status lines
-and newlines. These budget rules also apply to a named pull, which reads
-one subscription.
+The first item can be cut only without earlier subscription output, including status-only output.
+A cut item ends with `… tundish show <id>` and counts as delivered.
+Output stays within the budget, including status lines and newlines.
+These rules also apply to named pulls, which read one subscription.
 
-A bound subscriber with nothing due and nothing to report gets no output
-and exit 0. A subscriber with no bound subscriptions gets exit 2 and:
+A bound subscriber with nothing due and nothing to report gets no output and exit 0.
+A subscriber with no binding gets exit 2 and:
 
 ```text
 tundish: <who> holds no subscription, so nothing can be due: tundish subscribe <name> --as <who>
 ```
 
-See the [gaff guide](how-to-gaff.md) for an interval used with a hook.
+See the [gaff guide](how-to-gaff.md) for delivery through hooks.
 
 ## Byte budget and status line
 
-Each subscription that prints anything starts with one status line,
-followed by its item lines. The fields appear in this order:
+The default pull budget is 1024 bytes; the minimum is 400.
+Each subscription that prints anything starts with a status line, followed by its items:
 
 ```text
 tundish: subscription=<name> subscriber=<subscriber> delivered=<N> more=<0|1> unacked=<N> parked=<N> errors=<N> dropped=<N> lease=<seconds>
@@ -520,37 +530,38 @@ tundish: subscription=<name> subscriber=<subscriber> delivered=<N> more=<0|1> un
 | `subscription` | Subscription name. |
 | `subscriber` | Subscriber name from `--as`. |
 | `delivered` | Items delivered in this batch. |
-| `more` | 1 when the batch stopped before finishing the scan or delivering all matching items. Pull again by the subscription name. A `latest` batch that delivered items skips older items and reports 0. |
-| `unacked` | Earlier matching items delivered under `share all` with `on-ack` that nobody in the subscription acked. Set only alongside delivered items; otherwise 0. |
+| `more` | 1 if scanning or delivery stopped early. A `latest` batch with delivered items skips older items and reports 0. |
+| `unacked` | Earlier matching items delivered under `share all` with `on-ack` that nobody in the subscription acked. Otherwise 0. |
 | `parked` | Items parked since the last report. |
 | `errors` | Items whose filter failed since the last report. |
-| `dropped` | Unread matching items removed by retention since the last report. Includes items trimmed under an open lease in `share one`. |
-| `lease` | Seconds the lease holds for a `share one`, `on-ack` batch with delivered items; otherwise 0. |
+| `dropped` | Matching unread items removed by retention since the last report. Includes items removed under open leases with `share one`. |
+| `lease` | Lease duration in seconds for delivered `share one`, `on-ack` items; otherwise 0. |
 
-Earlier unacked items alone do not cause output. The `parked=`,
-`errors=`, and `dropped=` counts print once, even without items. The pull
-that reports them resets them.
+`unacked` appears as a nonzero count only alongside delivered items.
+Earlier unacked items alone do not cause output.
+The `parked`, `errors`, and `dropped` counts print once, even without items.
+The reporting pull resets them.
 
-Each subscription stops at its item limit, the byte budget, or the scan
-limit. Later items that do not fit wait for another pull under
-`since-last-read`. See [Due pulls](#due-pulls) for budget allocation and
-truncation.
+Pulls stop at the item, byte, or scan limit.
+Under `since-last-read`, matching items that do not fit wait for another pull.
+When `more=1`, another named pull continues delivery.
+See [Due pulls](#due-pulls) for budget allocation and truncation.
 
 ## Status fields
 
-`cursor=` shows the subscriber's position under `share all` and the
-subscription's position under `share one`. With `share all`, `unread=`
-counts items after the position before filtering. With `share one`, it
-counts unacked items after the position plus expired leases waiting for
-a retry. Live leases and parked items do not add to that count.
+| Field | Meaning |
+| --- | --- |
+| `queue` | The subscription's queue. |
+| `cursor` | Subscriber position under `share all`; subscription position under `share one`. |
+| `unread` | Under `share all`, items after the position before filtering. Under `share one`, unacked items after the position plus expired leases awaiting retry. |
+| `next_at` | Earliest time for a due pull, in Unix seconds. Starts at 0. |
+| `dropped` | Retention losses not yet reported by a pull. Includes open leases removed under `share one`. |
+| `errors` | Filter failures not yet reported by a pull. |
+| `parked` | Current parked-item count, including items already reported by a pull. |
+| `last_error` | Most recent filter error as a JSON string, or empty. |
 
-`next_at` is the earliest time for a [due pull](#due-pulls). It starts at
-0. `dropped=` counts unread matching items removed by retention and not
-yet reported in a pull. For `share one`, it includes items trimmed under
-an open lease. `errors=` counts filter failures not yet reported in a
-pull. `parked=` counts parked items, including those already reported.
-Reporting errors in a pull resets their count but never resets
-`last_error`.
+Live leases and parked items do not contribute to `unread`.
+For missing items, see [filter diagnosis](how-to-filter-and-format.md#find-why-an-item-did-not-arrive) and [retention loss](how-to-retention.md#check-for-retention-loss).
 
 ## Package commands
 
@@ -563,11 +574,9 @@ These commands are hidden from the main help:
 
 ## Configuration
 
-The config file is `~/.config/tundish/config.yml`. Home comes from the
-passwd database; `HOME` and XDG variables do not change the path.
-Publishers, the gaff handler, and the agent use the same database because
-they read this file as the same user. If the file is absent, every default
-applies.
+The config file is `~/.config/tundish/config.yml`.
+Home comes from the passwd database; `HOME` and XDG variables do not change it.
+Processes running as the same user share this configuration. An absent file uses defaults.
 
 ```yaml
 format: 1
@@ -583,28 +592,61 @@ queues:
 | `format` | Required in an existing file | Must be `1`. |
 | `database` | `~/.local/state/tundish/tundish.db` | The user's database path. |
 | `queues` | Empty map | Per-queue retention settings. |
-| `queues.<queue>.max_items` | Unset for a named queue | Count limit, at least 1. Does not remove unread items. |
+| `queues.<queue>.max_items` | Unset for a named queue | Count limit, at least 1. |
 | `queues.<queue>.max_age` | Unset | Age limit as a duration. Removes old items even if unread. |
 
 A queue absent from `queues` gets `max_items: 10000` and no age limit.
-A named queue gets only the limits specified for it. An entry of `{}`
-sets neither limit. Unknown config keys are errors. Paths in the file
-are literal: `~` is not expanded, and a relative database path is relative
-to the command's working directory.
+A named queue gets only its specified limits. An entry of `{}` sets neither limit.
+Paths are literal: `~` does not expand, and a relative database path starts from the command's working directory.
+tundish sets no database file mode; the umask decides it.
+With umask `022`, the file is `-rw-r--r--`, which permits every local user to read its payloads.
 
-Retention runs when publishing to the queue. `max_items` can keep more
-than its limit while subscribers have unread items. Under `share all`,
-it protects each subscriber's position. Unacked items already shown can
-be removed.
+Unknown keys produce exit 2 with the file, key, and line.
+Commands that read invalid configuration stop before their database operation.
+`prime`, `docs`, and package-generation commands do not read configuration.
+`check` prints `ok` for valid configuration and subscription expressions.
 
-Under `share one`, the retention floor comes from the subscription's
-position and its lowest open lease. An open lease is neither acked nor
-parked. The count limit keeps items after the position and from the
-lowest open lease onward. Only subscriptions with a bound subscriber
-hold retention. Parked items do not hold retention.
+Retention runs when publishing to the queue, in the same transaction as the new item.
+Only subscriptions with bound subscribers hold retention; parked items do not.
+`max_items` can keep more than its limit while subscribers have unread items.
+Under `share all`, it protects each subscriber's position.
+Items already delivered can expire even if unacked.
 
-`max_age` removes items older than the configured duration regardless of
-position or lease. Unread matching items removed by retention contribute
-to `dropped=` in the status line. For `share one`, an item trimmed under
-an open lease also counts. The count stays pending until a pull reports
-it once.
+Under `share one`, the count limit protects the shared position and the lowest open lease.
+Items after the position and from that lease onward stay protected.
+Removals without bound subscribers go uncounted; a later subscriber sees `dropped=0`.
+
+`max_age` removes items older than its duration regardless of position or lease.
+Matching unread items lost to retention contribute to `dropped`.
+Under `share one`, items removed under open leases also count.
+The count stays pending until a pull reports it once.
+
+See [Set queue retention limits](how-to-retention.md) for configuration and verification.
+
+## Python publishing
+
+The `tundish` package exports `__version__` and `publish`, which calls Rust in the same process:
+
+```python
+tundish.publish(queue, payload, key=None, db=None, config=None)
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `queue` | Nonempty string naming the queue. |
+| `payload` | Python value that `json.dumps` encodes as valid JSON. |
+| `key` | Optional string label. Repeated keys create separate items. |
+| `db` | Database path override for tests. Normal publishing uses configuration. |
+| `config` | Configuration path override for tests. An explicit path must exist. |
+
+Publishing uses the current time and returns the integer id after commit, including retention.
+Tuple payloads become JSON arrays; integer dictionary keys become strings.
+NaN and infinite values fail JSON validation.
+
+| Exception | Cause |
+| --- | --- |
+| `TypeError` | `json.dumps` cannot encode the payload, for example a set. |
+| `ValueError` | Empty queue name, invalid configuration, missing explicit config path, circular payload, or invalid JSON such as NaN. |
+| `RuntimeError` | Database or I/O error. |
+
+See [Publish items from Python or a shell script](how-to-publish.md) for complete examples.
