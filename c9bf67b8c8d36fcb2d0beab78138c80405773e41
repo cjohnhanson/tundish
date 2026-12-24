@@ -1,0 +1,5 @@
+signoff[review-docs] PASS c9bf67b Checked contributor guidance, bundled documentation, and disclosure references; minor: the retained closure sentence omits its actor.
+signoff[review-usability] PASS c9bf67b Checked that the remaining contributor instructions preserve clear responsibilities without requiring disclosure elsewhere.
+signoff[review-tests] PASS c9bf67b Not applicable to this change: inspected the patch and found no executable behavior, guards, or tests changed.
+signoff[review-code] PASS c9bf67b Not applicable to this change: verified that only CONTRIBUTING.md changes, with no executable code modifications.
+signoff[review-deps] PASS c9bf67b Not applicable to this change: verified that manifests, lockfiles, packaging, and external program calls remain unchanged.
