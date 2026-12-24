@@ -2,9 +2,8 @@
 
 ## Use of AI
 
-Say in the pull request when AI generated part of the change. Be able to
-explain the change in your own words, and write your own comments on the
-pull request. A pull request the author cannot
+Be able to explain the change in your own words, and write your
+own comments on the pull request. A pull request the author cannot
 explain is closed.
 
 ## Setup
